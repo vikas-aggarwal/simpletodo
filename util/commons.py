@@ -1,7 +1,7 @@
 from ui import TaskUtils as task_utils
 from zoneinfo import ZoneInfo
-from TodoTypes import PayloadError, TodoUpdatePayload, CategoryCreateEditPayload
-from typing import Union
+from TodoTypes import PayloadError, TodoUpdatePayload, CategoryCreateEditPayload, TodoCreatePayload
+from typing import Union, Dict, Optional
 import re
 
 slots = {"1": "Early Morning",
@@ -14,20 +14,21 @@ slots = {"1": "Early Morning",
 
 
 # Validations
-def __validateTimeSlot(timeSlot):
+def __validateTimeSlot(timeSlot: Optional[str]) -> bool:
     if timeSlot and (timeSlot.isdigit()):
-        timeSlot = int(timeSlot)
-        if not (timeSlot >= 1 and timeSlot <= 6):
+        timeSlotInt = int(timeSlot)
+        if not (timeSlotInt >= 1 and timeSlotInt <= 6):
             return False
     return True
 
-def __validateRemindBeforeDays(remind):
+
+def __validateRemindBeforeDays(remind: Optional[str]) -> bool:
     if remind and (not remind.isdigit()):
         return False
     return True
 
 
-def validateDueDate(dueDate):
+def validateDueDate(dueDate: Optional[str]) -> bool:
     try:
         if dueDate:
             task_utils.get_local_datetime_object(dueDate).timestamp()
@@ -35,13 +36,15 @@ def validateDueDate(dueDate):
         return False
     return True
 
-def validateDuration(duration):
+
+def validateDuration(duration: Optional[str]) -> bool:
     if duration and (not duration.isdigit()):
         return False
     return True
 
-def validateCreateEditPayload(formData, todo_id=None) -> Union[PayloadError, TodoUpdatePayload]:
-    errors = {"globalErrors": []}  # type: PayloadError
+
+def validateCreateEditPayload(formData: Dict[str, str], todo_id: Optional[int]=None) -> Union[PayloadError, TodoUpdatePayload, TodoCreatePayload]:
+    errors: PayloadError = {"globalErrors": [], "tag": "payloadError"}
 
     if(__validateTimeSlot(formData.get("slot")) is False):
         errors["globalErrors"].append("Invalid Time Slot")
@@ -58,17 +61,32 @@ def validateCreateEditPayload(formData, todo_id=None) -> Union[PayloadError, Tod
     if len(errors["globalErrors"]) > 0:
         return errors
 
-    data = {"due_date": None,
-            "frequency": formData.get('frequency'),
-            "task": formData.get('taskTitle'),
-            "timeSlot": None,
-            "remindBeforeDays": None,
-            "trackHabit": formData.get("trackHabit") == "on",
-            "category": formData.get("category"),
-            "todo_id": todo_id,
-            "description": formData.get('description'),
-            "duration": None
-            }  # type: TodoUpdatePayload
+    if todo_id:
+        data: Union[TodoUpdatePayload, TodoCreatePayload] = {"due_date": None,
+                                                             "frequency": formData.get('frequency'),
+                                                             "task": formData.get('taskTitle'),
+                                                             "timeSlot": None,
+                                                             "remindBeforeDays": None,
+                                                             "trackHabit": formData.get("trackHabit") == "on",
+                                                             "category": formData.get("category"),
+                                                             "todo_id": todo_id,
+                                                             "description": formData.get('description'),
+                                                             "duration": None,
+                                                             "tag": "todoUpdatePayload"
+                                                             }
+    else:
+        data = {"due_date": None,
+                "frequency": formData.get('frequency'),
+                "task": formData.get('taskTitle'),
+                "timeSlot": None,
+                "remindBeforeDays": None,
+                "trackHabit": formData.get("trackHabit") == "on",
+                "category": formData.get("category"),
+                "todo_id": todo_id,
+                "description": formData.get('description'),
+                "duration": None,
+                "tag": "todoCreatePayload"
+                }
 
     if 'slot' in formData and formData['slot'] == "None":
         data['timeSlot'] = None
@@ -78,37 +96,41 @@ def validateCreateEditPayload(formData, todo_id=None) -> Union[PayloadError, Tod
     if 'dueDate' in formData and formData['dueDate'] != "":
         data['due_date'] = task_utils.get_local_datetime_object(formData["dueDate"]).astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
 
-    if formData.get("remindBeforeDays") and formData.get("remindBeforeDays") == "":
-        data["remindBeforeDays"] = None
-    elif formData.get("remindBeforeDays"):
-        data["remindBeforeDays"] = int(formData.get("remindBeforeDays"))
+    remindBeforeDays = formData.get("remindBeforeDays")
+    if remindBeforeDays and remindBeforeDays.isdigit():
+        data["remindBeforeDays"] = int(remindBeforeDays)
 
-    if formData.get("duration") and formData.get("duration") == "":
-        data["duration"] = None
-    elif formData.get("duration"):
-        data["duration"] = int(formData.get("duration"))
+    duration = formData.get("duration")
+    if duration and duration.isdigit():
+        data["duration"] = int(duration)
 
     return data
 
-def validateCreateEditCategoryPayload(formData) -> Union[PayloadError, CategoryCreateEditPayload]:
-    errors = {"globalErrors": []}  # type: PayloadError
+def validateCreateEditCategoryPayload(formData: Dict[str, str]) -> Union[PayloadError, CategoryCreateEditPayload]:
+    errors: PayloadError = {"globalErrors": [], "tag": "payloadError"}
+    displayName = formData.get("displayName")
+    internalName = formData.get("internalName")
+    backgroundColor = formData.get("backgroundColor")
 
-    if(formData.get("displayName") is None or re.fullmatch("[A-Z][a-z0-9]{2,10}", formData.get("displayName")) is None):
+    if(displayName is None or re.fullmatch("[A-Z][a-z0-9]{2,10}", displayName) is None):
         errors["globalErrors"].append("Invalid Display Name")
 
-    if(formData.get("internalName") is None or re.fullmatch("[a-z0-9]{3,11}", formData.get("internalName")) is None):
+    if(internalName is None or re.fullmatch("[a-z0-9]{3,11}", internalName) is None):
         errors["globalErrors"].append("Invalid Internal Name")
 
-    if(formData.get("backgroundColor") is None or re.fullmatch("#[a-f0-9]{6}", formData.get("backgroundColor")) is None):
+    if(backgroundColor is None or re.fullmatch("#[a-f0-9]{6}", backgroundColor) is None):
         errors["globalErrors"].append("Invalid Background Color")
 
     if len(errors["globalErrors"]) > 0:
         return errors
-
-    data = {
-        "internal_name": formData.get("internalName"),
-        "display_name": formData.get("displayName"),
-        "background_color": formData.get("backgroundColor")
-    }  # type: CategoryCreateEditPayload
-
-    return data
+    elif internalName and displayName and backgroundColor:
+        data: CategoryCreateEditPayload = {
+            "internal_name": internalName,
+            "display_name": displayName,
+            "background_color": backgroundColor,
+            "tag": "categoryCreateEditPayload"
+        }
+        return data
+    else:
+        errors["globalErrors"].append("Error while validation Category Create/Edit Payload")
+        return errors

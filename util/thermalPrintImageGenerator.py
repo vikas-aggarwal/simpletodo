@@ -1,11 +1,12 @@
 from PIL import Image, ImageDraw, ImageFont
 import re
 import io
+from typing import List
 
-def create_image_from_list(title, items, width_in_inches=2, dpi=300, font_path="DejaVuSans.ttf", font_size=50, output_file="output.png"):
+def create_image_from_list(title: str, items: List[str], width_in_inches: int = 2, dpi: int = 300, font_path: str = "DejaVuSans.ttf", font_size: int = 50, output_file: str = "output.png") -> io.BytesIO:
     # Set dimensions
     width_px = int(width_in_inches * dpi)
-    #bullet_char="☐"
+    # bullet_char = "☐"
     bullet_char = "•"
     font = ImageFont.truetype(font_path, font_size)
 
@@ -16,16 +17,16 @@ def create_image_from_list(title, items, width_in_inches=2, dpi=300, font_path="
     # Wrap and calculate height
     wrapped_lines = []
     boundary = draw.textbbox((0, 0), "A", font=font)
-    line_height = boundary[3]  - boundary[1] + 20
-    total_height=0
+    line_height: int = int(boundary[3] - boundary[1]) + 20
+    total_height = 0
 
     for item in items:
         boundary = draw.textbbox((0, 0), bullet_char+" "+item, font=font)
-        if(boundary[2] - boundary[0]) > width_px:
+        if (boundary[2] - boundary[0]) > width_px:
             words = re.split(r"(\s+)", bullet_char+" "+item)
-            #find the max items that can be accomodated
-            currPosition=0
-     
+            # find the max items that can be accomodated
+            currPosition = 0
+
             while currPosition < len(words):
                 currentIndex = currPosition
                 while currentIndex < len(words):
@@ -34,12 +35,12 @@ def create_image_from_list(title, items, width_in_inches=2, dpi=300, font_path="
                         wrapped_lines.append("".join(words[currPosition:currentIndex]))
                         currPosition = currentIndex
                         break
-                    currentIndex+=1
+                    currentIndex += 1
                 if currentIndex >= len(words):
                     wrapped_lines.append("".join(words[currPosition:currentIndex]))
-                    break        
+                    break
         else:
-            wrapped_lines.append( bullet_char+" "+item)
+            wrapped_lines.append(bullet_char + " " + item)
 
     total_height = line_height * len(wrapped_lines) + (line_height * 3)+ 20
 

@@ -2,13 +2,15 @@ from datetime import datetime
 import pymongo
 from pymongo import MongoClient
 from db.dbManager import DBManager
-from TodoTypes import FilterModel, TodoLogEntry, TodoLog, Todo
-from typing import Optional, List
+from TodoTypes import FilterModel, TodoLogEntry, TodoLog, Todo, TodoCreatePayload, TodoUpdatePayload, TodoTaskDoneOrSkipModel, TodoLogDB
+from typing import Optional, List, Dict, Any
+
 
 class SimpleTodoDataAccessMongo(DBManager):
-    def __init__(self, APP):
-        mongo = MongoClient(APP.config['MONGO_HOST'], APP.config['MONGO_PORT'])
-        self.db = mongo[APP.config['MONGO_DB']]
+    def __init__(self, host: str, port: int, db_name:str) -> None:
+        mongo: MongoClient[dict[str, Any]] = MongoClient(host, port)
+        self.db = mongo[db_name]
+        pass
 
     def get_todo_logs_count(self):
         todo_count = self.db.todo_logs.aggregate([
@@ -18,7 +20,7 @@ class SimpleTodoDataAccessMongo(DBManager):
             data.append(self._getTodoLogObjectFromRow(row))
         return data
 
-    def _getTodoLogEntryFromRow(self, row, todo_id_map) -> TodoLogEntry:
+    def _getTodoLogEntryFromRow(self, row: Dict[str, Any], todo_id_map: Dict[int, Any]) -> TodoLogEntry:
         todo_log_entry: TodoLogEntry = {
             "task": todo_id_map[row['todo_id']],
             "due_date": row['due_date'],
@@ -34,17 +36,17 @@ class SimpleTodoDataAccessMongo(DBManager):
 
         for todo in todos:
             todo_id_map[todo['todo_id']] = todo['task']
-            
+
         data = []
         for todo_log in todo_logs:
             data.append(self._getTodoLogEntryFromRow(todo_log, todo_id_map))
         return data
-    
-    def _getTodoLogObjectFromRow(self, row):
+
+    def _getTodoLogObjectFromRow(self, row: Dict[str, Any]) -> TodoLog:
         todo_log: TodoLog = {"todo_id": row['_id']['todo_id'], "action":row['_id']['action'], "count" : row['count']}
         return todo_log
 
-    def _getTodoObjectFromRow(self, row):
+    def _getTodoObjectFromRow(self, row: Dict[str, Any]) -> Todo:
 
         if row is None:
             return None
@@ -62,23 +64,23 @@ class SimpleTodoDataAccessMongo(DBManager):
                 }
         if row.get('timeSlot') and row.get('timeSlot') == "None":
             todo['timeSlot'] = None
-        elif row.get('timeSlot'):
-            todo['timeSlot'] = int(row.get('timeSlot'))
+        elif row.get('timeSlot') and isinstance(row['timeSlot'], int):
+            todo['timeSlot'] = int(row['timeSlot'])
         return todo
 
-    def _get_filter_object(self, filters: Optional[FilterModel]):
+    def _get_filter_object(self, filters: Optional[FilterModel]) -> Dict[str, Any]:
         operator_map = {
             "=": "$eq",
             "!=": "$ne",
             "IN": "$in"
         }
-        final_filter = {}
+        final_filter: Dict[str, Any] = {}
         if filters:
             final_filter = {"$and": []}
             for filterUnit in filters:
                 attribute = filterUnit["attribute"]
                 operator = filterUnit["operator"]
-                value = filterUnit["value"]
+                value: Any = filterUnit["value"]
                 if attribute == "timeSlot":
                     if operator == "IN":
                         value = [int(x) for x in value]
@@ -90,7 +92,7 @@ class SimpleTodoDataAccessMongo(DBManager):
                     final_filter["$and"].append({attribute: {operator_map[operator]: value}})
         return final_filter
 
-    def get_all_todos_before_date(self, filters: Optional[FilterModel], sort_criteria, current_date):
+    def get_all_todos_before_date(self, filters: Optional[FilterModel], sort_criteria: Optional[List[str]], current_date: datetime) -> List[Todo]:
         filter_object = self._get_filter_object(filters)
         if filter_object:
             filter_object["$and"].append({"due_date": {"$lte": current_date}})
@@ -108,18 +110,20 @@ class SimpleTodoDataAccessMongo(DBManager):
             data.append(self._getTodoObjectFromRow(todo))
         return data
 
-    def get_all_todos_by_due_date(self, filters: Optional[FilterModel]):
+    def get_all_todos_by_due_date(self, filters: Optional[FilterModel]) -> List[Todo]:
         all_todos = self.db.todos.find(self._get_filter_object(filters)).sort('due_date', pymongo.ASCENDING)
         data = []
         for todo in all_todos:
             data.append(self._getTodoObjectFromRow(todo))
         return data
 
-    def get_todo(self, todo_id: int):
+    def get_todo(self, todo_id: int) -> Optional[Todo]:
         todo = self.db.todos.find_one({'todo_id':todo_id})
-        return todo and self._getTodoObjectFromRow(todo)
+        if todo:
+            return self._getTodoObjectFromRow(todo)
+        return None
 
-    def create_todo(self, data):
+    def create_todo(self, data: TodoCreatePayload, todo_id: Optional[int] = None) -> None:
         max_data = list(self.db.todos.aggregate([
             {"$group":{"_id": "", "max_id":{"$max": "$todo_id"}}}]))
         max_todo_id = 1
@@ -130,13 +134,13 @@ class SimpleTodoDataAccessMongo(DBManager):
                 max_todo_id = item['max_id']+1
 
         data['todo_id'] = max_todo_id
-        self.db.todos.insert_one(data)
+        self.db.todos.insert_one({**data})
 
-    def delete_todo(self, todo_id):
+    def delete_todo(self, todo_id: int) -> None:
         self.db.todos.find_one_and_delete({'todo_id':todo_id})
         self.db.todo_logs.delete_many({'todo_id':todo_id})
 
-    def upsert_todo(self, todo_id, data):
+    def upsert_todo(self, todo_id: int, data: TodoUpdatePayload) -> None:
         #Getting current state
         todo_object = self.get_todo(todo_id)
 
@@ -144,41 +148,29 @@ class SimpleTodoDataAccessMongo(DBManager):
         self.db.todos.update_one({'todo_id':todo_id}, {'$set': data}, upsert=True)
 
         #Delete todo logs if no longer tracked as Habit
-        if (('trackHabit' in todo_object) and
+        if (todo_object and ('trackHabit' in todo_object) and
                 todo_object['trackHabit'] and
                 ('trackHabit' in data) and (not data['trackHabit'])):
             self.db.todo_logs.delete_many({'todo_id':todo_id})
             return
 
-        #if obtained via an action log it
-        if ('trackHabit' in todo_object) and todo_object['trackHabit'] and ('todo_action' in data):
-            todo_log = {}
-            todo_log['action'] = data['todo_action']
-            todo_log['creation_timestamp'] = datetime.utcnow()
-            todo_log['todo_id'] = todo_id
-
-            if 'due_date' in todo_object:
-                todo_log['due_date'] = todo_object['due_date']
-                #insert into todo_logs collection
-                self.db.todo_logs.insert_one(todo_log)
-
-    def process_todo_action(self, data):
+    def process_todo_action(self, data: TodoTaskDoneOrSkipModel) -> None:
 
         data['todo_id'] = int(data['todo_id'])
         #Getting current state
         todo_object = self.get_todo(data['todo_id'])
         self.db.todos.update_one({'todo_id':data['todo_id']}, {'$set': data})
         
-        if ('trackHabit' in todo_object) and todo_object['trackHabit']:
-            todo_log = {}
-            todo_log['action'] = data['todo_action']
-            todo_log['creation_timestamp'] = datetime.utcnow()
-            todo_log['todo_id'] = data['todo_id']
+        if todo_object and ('trackHabit' in todo_object) and todo_object['trackHabit']:
+            todo_log: TodoLogDB = {
+                'action': data['todo_action'],
+                'creation_timestamp': datetime.utcnow(),
+                'todo_id': data['todo_id'],
+                'due_date': todo_object.get('due_date')
+            }
 
-            if 'due_date' in todo_object:
-                todo_log['due_date'] = todo_object['due_date']
-                #insert into todo_logs collection
-                self.db.todo_logs.insert_one(todo_log)
+            # insert into todo_logs collection
+            self.db.todo_logs.insert_one({**todo_log})
 
     def get_categories(self):
         categories = {}

@@ -3,7 +3,7 @@ from TodoTypes import RecurrenceModel
 from typing import Optional, Dict
 
 
-def get_last_occurrence_before_or_immediate_next(recur: RecurrenceModel, start_date: datetime, end_date: datetime):
+def get_last_occurrence_before_or_immediate_next(recur: RecurrenceModel, start_date: datetime, end_date: datetime) -> Optional[datetime]:
     next_date = get_next_occurrence(recur, start_date)
     prev_date = None
     if next_date:

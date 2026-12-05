@@ -1,5 +1,4 @@
-from typing_extensions import TypedDict
-from typing import Optional, List
+from typing import Optional, List, Union, TypedDict, Literal
 from datetime import datetime
 from enum import Enum
 
@@ -38,7 +37,8 @@ TodoCreatePayload = TypedDict('TodoCreatePayload', {"todo_id": Optional[int],
                                                     "category": Optional[str],
                                                     "remindBeforeDays": Optional[int],
                                                     "duration": Optional[int],
-                                                    "description": Optional[str]
+                                                    "description": Optional[str],
+                                                    "tag": Literal["todoCreatePayload"]
                                                     })
 
 TodoUpdatePayload = TypedDict('TodoUpdatePayload', {"todo_id": int,
@@ -50,7 +50,8 @@ TodoUpdatePayload = TypedDict('TodoUpdatePayload', {"todo_id": int,
                                                     "trackHabit": Optional[bool],
                                                     "remindBeforeDays": Optional[int],
                                                     "duration": Optional[int],
-                                                    "description": Optional[str]
+                                                    "description": Optional[str],
+                                                    "tag": Literal["todoUpdatePayload"]
                                                     })
 
 TodoLogDB = TypedDict('TodoLogDB', {"todo_id": int,
@@ -78,7 +79,8 @@ TodoTaskDoneOrSkipModel = TypedDict('TodoTaskDoneOrSkipModel', {"todo_id": int,
                                                                 "todo_action": str,
                                                                 "due_date": datetime})
 
-PayloadError = TypedDict('PayloadError', {"globalErrors": List[str]
+PayloadError = TypedDict('PayloadError', {"globalErrors": List[str],
+                                          "tag": Literal["payloadError"]
                                           })
 
 class TaskBuckets(Enum):
@@ -90,7 +92,7 @@ class TaskBuckets(Enum):
 
 FilterUnitModel = TypedDict('FilterUnitModel', {"attribute": str,
                                         "operator":str,
-                                        "value":str
+                                        "value": Union[str, List[str]]
                                           })
 
 FilterModel = List[FilterUnitModel]
@@ -102,5 +104,6 @@ RecurrenceModel = TypedDict('RecurrenceModel', {"Frequency": str,
 
 CategoryCreateEditPayload = TypedDict('CategoryCreateEditPayload', {"internal_name": str,
                                                             "display_name": str,
-                                                            "background_color": str
+                                                            "background_color": str,
+                                                            "tag": Literal["categoryCreateEditPayload"]
                                                             })

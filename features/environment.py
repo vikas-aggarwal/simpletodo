@@ -3,8 +3,8 @@ from selenium.webdriver.support.ui import WebDriverWait
 from conf import testing
 
 def before_all(context):
-    firefox_bin = "/snap/firefox/current/usr/lib/firefox/firefox"
-    firefoxdriver_bin = "/snap/firefox/current/usr/lib/firefox/geckodriver"
+    firefox_bin = "/usr/bin/firefox"
+    firefoxdriver_bin = "/usr/bin/geckodriver"
     service = webdriver.firefox.service.Service(executable_path=firefoxdriver_bin)
     options = webdriver.firefox.options.Options()
     #options.add_argument('--headless')

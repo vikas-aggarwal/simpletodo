@@ -1,21 +1,20 @@
 from TodoTypes import Todo, TodoUpdatePayload
-from TodoTypes import TodoTaskDoneOrSkipModel, TodoCreatePayload, CategoryCreateEditPayload
+from TodoTypes import TodoTaskDoneOrSkipModel, TodoCreatePayload, CategoryCreateEditPayload, TodoListViewModel
 from TodoTypes import TaskBuckets, TodoLog, PayloadError
-from flask import render_template, request, redirect, make_response, Flask, url_for, send_file
+from flask import render_template, request, redirect, make_response, Flask, url_for, send_file, Response
 from ui import TaskUtils as task_utils
 from datetime import datetime, timedelta, date
 from db.dbManager import DBManager
 from util import commons, recur, thermalPrintImageGenerator
-from runtime_type_checker import check_type
 from zoneinfo import ZoneInfo
 import calendar
-from typing import List
-
+from typing import List, Union, Dict, Optional
+import werkzeug
 
 __database: DBManager
 __app: Flask
 
-def init_ui(app, dbConnection: DBManager):
+def init_ui(app: Flask, dbConnection: DBManager) -> None:
     global __database
     __database = dbConnection
     global __app
@@ -41,73 +40,84 @@ def init_ui(app, dbConnection: DBManager):
     __app.add_url_rule("/todos/manage/<int:todo_id>", "manageHabitTask", __manage_habit_task, methods=["POST"])
 
 def __generate_style():
+    global __database
     resp = make_response(render_template("style.css", commons=commons, categories=__database.get_categories()))
     resp.headers['Content-Type'] = 'text/css'
     return resp
 
 
 def __filter_task():
+    global __database
     return render_template("filter.html", commons=commons, categories=__database.get_categories())
 
 
 # routes
 def __habit_report():
+    global __database
     month = request.args.get("month")
     year = request.args.get("year")
-    start_date = datetime(int(year), int(month), 1,0,0,0,0, tzinfo=task_utils.__get_ui_time_zone()).astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
-    if int(month) != 12:
-        end_date = (datetime(int(year), int(month)+1, 1, tzinfo=task_utils.__get_ui_time_zone()) + timedelta(days=-1))
-    else:
-        end_date = (datetime(int(year)+1, 1, 1, tzinfo=task_utils.__get_ui_time_zone()) + timedelta(days=-1))
+    if month and year and month.isdigit() and year.isdigit():
+        start_date = datetime(int(year), int(month), 1,0,0,0,0, tzinfo=task_utils.__get_ui_time_zone()).astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
+        if int(month) != 12:
+            end_date = (datetime(int(year), int(month)+1, 1, tzinfo=task_utils.__get_ui_time_zone()) + timedelta(days=-1))
+        else:
+            end_date = (datetime(int(year)+1, 1, 1, tzinfo=task_utils.__get_ui_time_zone()) + timedelta(days=-1))
 
-    end_day = end_date.day
-    end_date = end_date.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
-    todo_logs_entry = __database.get_todo_logs(start_date, end_date)
-    todo_logs_entry_by_id = task_utils.get_task_logs_entry_by_id(todo_logs_entry)
-    return render_template("habitReport.html", entries=todo_logs_entry_by_id, month=month, year=year, start_day=1, end_day=end_day)
+            end_day = end_date.day
+            end_date = end_date.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
+            todo_logs_entry = __database.get_todo_logs(start_date, end_date)
+            todo_logs_entry_by_id = task_utils.get_task_logs_entry_by_id(todo_logs_entry)
+        return render_template("habitReport.html", entries=todo_logs_entry_by_id, month=month, year=year, start_day=1, end_day=end_day)
 
 def __delete_task(todo_id):
+    global __database
     __database.delete_todo(todo_id)
     return redirect(url_for("home"), 302)
 
 def __edit_task(todo_id):
+    global __database
     formData = request.form
     data = commons.validateCreateEditPayload(formData, todo_id)
-    if "globalErrors" in data:
+    if data["tag"] == "payloadError":
         return __edit_task_page(todo_id, data)
-    check_type(data, TodoUpdatePayload)
-    __database.upsert_todo(todo_id, data)
+    if data["tag"] == "todoUpdatePayload":
+        __database.upsert_todo(todo_id, data)
     return redirect(url_for("home"), 302)
 
 
 def __create_task():
+    global __database
     formData = request.form
-    data: TodoCreatePayload = commons.validateCreateEditPayload(formData)
-    if "globalErrors" in data:
+    data: Union[TodoUpdatePayload, PayloadError, TodoCreatePayload] = commons.validateCreateEditPayload(formData)
+    if data["tag"] == "payloadError":
         return __load_create_new_page(data)
-    check_type(data, TodoCreatePayload)
-    __database.create_todo(data)
+    if data["tag"] == "todoCreatePayload":
+        __database.create_todo(data=data, todo_id=None)
     return redirect(url_for("home"), 302)
 
 
-def __edit_task_page(todo_id, errors=None):
+def __edit_task_page(todo_id: int, errors: Optional[PayloadError] = None) -> str:
+    global __database
     todo = __database.get_todo(todo_id)
     return render_template("editCreateTask.html",
                            data={"action": "edit",
-                                 "taskData": todo and task_utils.get_task_view_model(todo, {}, request.accept_languages),
+                                 "taskData": todo and task_utils.get_task_view_model(todo, {}),
                                  "errors": errors, "commons": commons, "categories":__database.get_categories()})
 
 def __delete_task_page(todo_id, errors=None):
+    global __database
     todo = __database.get_todo(todo_id)
     return render_template("deleteTask.html", data={"action": "delete",
-                                                    "taskData": todo and task_utils.get_task_view_model(todo, {}, request.accept_languages)})
+                                                    "taskData": todo and task_utils.get_task_view_model(todo, {})})
 
 
-def __load_create_new_page(errors=None):
+def __load_create_new_page(errors: Optional[PayloadError] = None) -> tuple[str, int]:
+    global __database
     return render_template("editCreateTask.html", data={"action": "create", "taskData": None, "errors": errors, "commons": commons, "categories":__database.get_categories()}), 422 if errors else 200
 
-def __group_by_status(allTodos, todo_logs_map, errors, filterString, till, groupBy):
-    todos_by_type = {
+def __group_by_status(allTodos: List[Todo], todo_logs_map: dict[int, dict[str, int]], errors: Optional[PayloadError], filterString: str, till: Optional[str], groupBy: Optional[str]) -> str:
+    global __database
+    todos_by_type: Dict[str, List[TodoListViewModel]] = {
         TaskBuckets.ALERTS.name: [],
         TaskBuckets.PENDING.name: [],
         TaskBuckets.TODAY.name: [],
@@ -115,34 +125,33 @@ def __group_by_status(allTodos, todo_logs_map, errors, filterString, till, group
     }
 
     for todo in allTodos:
-        check_type(todo, Todo)
         bucket = task_utils.get_task_bucket(todo).name
-        todos_by_type[bucket].append(task_utils.get_task_view_model(todo, todo_logs_map, request.accept_languages))
+        todos_by_type[bucket].append(task_utils.get_task_view_model(todo, todo_logs_map))
 
     task_utils.sort_task_by_slots(todos_by_type[TaskBuckets.TODAY.name])
     return render_template("homepage.html", todos=todos_by_type, errors=errors, filterString=filterString, commons=commons, partitions=["ALERTS", "PENDING", "TODAY", "UPCOMING"], till=till, groupBy=groupBy, currentMonthYear=task_utils.get_current_month_year(), categories=__database.get_categories())
 
-def __group_by_slots(allTodos, todo_logs_map, errors, filterString, till, groupBy):
-    todos_by_slot = {}
+def __group_by_slots(allTodos: List[Todo], todo_logs_map: dict[int, dict[str, int]], errors: Optional[PayloadError], filterString: str, till: Optional[str], groupBy: Optional[str]) -> str:
+    todos_by_slot: dict[str, List[TodoListViewModel]] = {}
     
     for slot in commons.slots:
         todos_by_slot[commons.slots[slot]] = []
     
     for todo in allTodos:
-        check_type(todo, Todo)
         if "timeSlot" not in todo or todo["timeSlot"] is None:
-            todos_by_slot[commons.slots["None"]].append(task_utils.get_task_view_model(todo, todo_logs_map, request.accept_languages))
+            todos_by_slot[commons.slots["None"]].append(task_utils.get_task_view_model(todo, todo_logs_map))
         else:
-            todos_by_slot[commons.slots[str(todo["timeSlot"])]].append(task_utils.get_task_view_model(todo, todo_logs_map, request.accept_languages))
+            todos_by_slot[commons.slots[str(todo["timeSlot"])]].append(task_utils.get_task_view_model(todo, todo_logs_map))
 
     return render_template("homepage.html", todos=todos_by_slot, errors=errors, filterString=filterString, commons=commons, partitions=commons.slots.values(), till=till, groupBy=groupBy, currentMonthYear=task_utils.get_current_month_year(), categories=__database.get_categories())
 
-def __home_page(errors=None):
+def __home_page(errors: Optional[PayloadError] = None) -> str:
     filterString = ""
-    if request.args.get("query"):
-        filters = __database.parseFilters(request.args.get("query"))
+    filterStringFromRequest = request.args.get("query")
+    if filterStringFromRequest:
+        filters = __database.parseFilters(filterStringFromRequest)
         if filters:
-            filterString = request.args.get("query")
+            filterString = filterStringFromRequest
     else:
         filters = []
 
@@ -152,11 +161,11 @@ def __home_page(errors=None):
     elif request.args.get("till") and request.args.get("till") == "this_month":
         current_date = datetime.utcnow().replace(tzinfo=ZoneInfo("UTC")).astimezone(task_utils.__get_ui_time_zone()).replace(hour=23, minute=59, second=59, microsecond=0).astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
         current_date = current_date.replace(day=calendar.monthrange(current_date.year, current_date.month)[1])
-        allTodos: List[Todo] = __database.get_all_todos_before_date(filters, ["due_date"], current_date)
+        allTodos = __database.get_all_todos_before_date(filters, ["due_date"], current_date)
     else:    
-        allTodos: List[Todo] = __database.get_all_todos_by_due_date(filters)
-    todo_logs: TodoLog = __database.get_todo_logs_count()
-    todo_logs_map = {}
+        allTodos = __database.get_all_todos_by_due_date(filters)
+    todo_logs: List[TodoLog] = __database.get_todo_logs_count()
+    todo_logs_map: dict[int, dict[str, int]] = {}
     for log in todo_logs:
         if log["todo_id"] not in todo_logs_map:
             todo_logs_map[log["todo_id"]] = {}
@@ -170,9 +179,10 @@ def __home_page(errors=None):
 
 
 def __process_updates():
-    errors: PayloadError = {"globalErrors": []}
+    errors: PayloadError = {"globalErrors": [], "tag": "payloadError"}
     formData = request.form
-    submittedData = {}
+
+    submittedData: dict[str, dict[str, str]] = {}
     for dataKey in formData:
         data = formData[dataKey]
         delimiter = dataKey.find("_")
@@ -189,7 +199,7 @@ def __process_updates():
         return __home_page(errors)
 
     # Start to process data with actions
-    dataToProcess = {}
+    dataToProcess: dict[str, dict[str, str]] = {}
     for x in submittedData:
         if 'done_or_skip' in submittedData[x] and submittedData[x]['done_or_skip'] != "None":
             if commons.validateDueDate(submittedData[x]['next_due']) is False:
@@ -200,34 +210,33 @@ def __process_updates():
         return __home_page(errors)
 
     for dataKey in dataToProcess:
-        data = dataToProcess[dataKey]
-        due_date = data.get("next_due") and datetime.utcfromtimestamp(task_utils.get_local_datetime_object(data['next_due']).timestamp())
-        todo_data: TodoTaskDoneOrSkipModel = {'due_date': due_date, 'todo_action': data['done_or_skip'], 'todo_id': int(dataKey)}
-        check_type(todo_data, TodoTaskDoneOrSkipModel)
-        __database.process_todo_action(todo_data)
+        dataObject = dataToProcess[dataKey]
+        due_date = dataObject.get("next_due") and datetime.utcfromtimestamp(task_utils.get_local_datetime_object(dataObject['next_due']).timestamp())
+        if due_date:  # due_date is already validated to be not null, satisfying typechecker
+            todo_data: TodoTaskDoneOrSkipModel = {'due_date': due_date, 'todo_action': dataObject['done_or_skip'], 'todo_id': int(dataKey)}
+            __database.process_todo_action(todo_data)
     return __home_page()
 
 
-def __load_category_new_page(errors=None):
+def __load_category_new_page(errors: Optional[PayloadError] = None) -> str:
     return render_template("editCreateCategory.html", data={"errors": errors, "categories": __database.get_categories()})
 
 
 def __create_category():
     formData = request.form
-    data: CategoryCreateEditPayload = commons.validateCreateEditCategoryPayload(formData)
-    if "globalErrors" in data:
+    data: Union[PayloadError, CategoryCreateEditPayload] = commons.validateCreateEditCategoryPayload(formData)
+    if data["tag"] == "payloadError":
         return __load_category_new_page(data)
-    check_type(data, CategoryCreateEditPayload)
     try:
         __database.create_category(data)
     except Exception as e:
-        return __load_category_new_page({"globalErrors":[str(e)]})
+        return __load_category_new_page({"globalErrors":[str(e)], "tag": "payloadError"})
     return redirect(url_for("home"), 302)
 
 
-def __generate_todo_plan_task_list(startDate, endDate):
+def __generate_todo_plan_task_list(startDate: date, endDate: date) -> dict[date, dict[str, List[Todo]]]:
 
-    tasks = {}
+    tasks: dict[date, dict[str, List[Todo]]] = {}
     currentDate = startDate.replace() # cloning
     while currentDate <= endDate:
         tasks[currentDate] = {}
@@ -247,38 +256,39 @@ def __generate_todo_plan_task_list(startDate, endDate):
 
         if todo_due >= startDate and todo_due <= endDate:
             tasks[todo_due][str(todo["timeSlot"])].append(todo)
-
-        frequency_model = recur.parse_frequency(todo["frequency"])
-        if frequency_model:           
-            next_due_date = recur.get_next_occurrence(frequency_model, todo_due_date_local)
-
-            while next_due_date.date() <= endDate:
-                if next_due_date.date() >= startDate:
-                    tasks[next_due_date.date()][str(todo["timeSlot"])].append(todo)
-                todo_due_date_local = next_due_date
+        if todo["frequency"]:
+            frequency_model = recur.parse_frequency(todo["frequency"])
+            if frequency_model:           
                 next_due_date = recur.get_next_occurrence(frequency_model, todo_due_date_local)
+                
+                while next_due_date and next_due_date.date() <= endDate:
+                    if next_due_date.date() >= startDate:
+                        tasks[next_due_date.date()][str(todo["timeSlot"])].append(todo)
+                        todo_due_date_local = next_due_date
+                        next_due_date = recur.get_next_occurrence(frequency_model, todo_due_date_local)
     return tasks
 
-def __generate_todo_plan():
-    
-    startDateFromRequest  = request.args.get("startDate")
+
+def __generate_todo_plan() -> str:
+
+    startDateFromRequest = request.args.get("startDate")
     endDateFromRequest = request.args.get("endDate")
 
     startDate = date.today() if startDateFromRequest is None else datetime.strptime(startDateFromRequest, "%Y-%m-%d").date()
     endDate = startDate + timedelta(days=6) if endDateFromRequest is None else datetime.strptime(endDateFromRequest, "%Y-%m-%d").date()
 
-    dayOfWeekMapping={}
-    currentDate = startDate.replace() # cloning
+    dayOfWeekMapping = {}
+    currentDate = startDate.replace()  # cloning
     while currentDate <= endDate:
         dayOfWeekMapping[currentDate] = calendar.day_name[currentDate.weekday()]
         currentDate = currentDate + timedelta(days=1)
 
-
-    tasks = __generate_todo_plan_task_list(startDate, endDate)    
+    tasks = __generate_todo_plan_task_list(startDate, endDate)
     return render_template("plan.html", data={"tasks": tasks, "slots": commons.slots, "dayOfWeekMapping":dayOfWeekMapping})
 
-def __generate_thermal_print_image():
-    startDateFromRequest  = request.args.get("startDate")
+
+def __generate_thermal_print_image() -> Response:
+    startDateFromRequest = request.args.get("startDate")
 
     startDate = date.today() if startDateFromRequest is None else datetime.strptime(startDateFromRequest, "%Y-%m-%d").date()
     taskList = __generate_todo_plan_task_list(startDate, startDate)
@@ -293,36 +303,44 @@ def __generate_thermal_print_image():
 
 
 
-def __manage_habit_task_page(todo_id):
+def __manage_habit_task_page(todo_id: int) -> Union[str, werkzeug.wrappers.response.Response]:
     todo = __database.get_todo(todo_id)
-    taskOccurences = task_utils.get_all_occurrences_till_today_with_next(todo)
-    return render_template("manageHabitTask.html",
-                           data={"taskData": todo and task_utils.get_task_view_model(todo, {}, request.accept_languages),
+    if todo:
+        taskOccurences = task_utils.get_all_occurrences_till_today_with_next(todo)
+        return render_template("manageHabitTask.html",
+                           data={"taskData": todo and task_utils.get_task_view_model(todo, {}),
                                  "errors": "", "occurrences": taskOccurences,
                                  "till": request.args.get("till"), "groupBy": request.args.get("groupBy"),
                                  "filterString": request.args.get("query")
                                  })
+    else:
+        return redirect(url_for("home"), 302)
 
 def __manage_habit_task(todo_id):
+    global __database
     formData = request.form
     taskInputs = sorted(formData)
     todo = __database.get_todo(todo_id)
-    print(taskInputs)
-    for i in range(0, len(taskInputs)):
-        if i == len(taskInputs) - 1:
-            next_due = task_utils.get_next_occurrence_from_date_str(todo, taskInputs[i])
-            todo_data: TodoTaskDoneOrSkipModel = {'due_date': next_due, 'todo_action': formData[taskInputs[i]], 'todo_id': int(todo_id)}
-        else:
-            todo_data: TodoTaskDoneOrSkipModel = {'due_date': datetime.utcfromtimestamp(task_utils.get_local_datetime_object(taskInputs[i+1]).timestamp()), 'todo_action': formData[taskInputs[i]], 'todo_id': int(todo_id)}
-        check_type(todo_data, TodoTaskDoneOrSkipModel)
-        print(todo_data)
-        __database.process_todo_action(todo_data)
-    queryParms=""
-    if request.args.get("query"):
-        queryParms = queryParms+"query="+request.args.get("query")
-    if request.args.get("till"):
-        queryParms = queryParms+"&till="+request.args.get("till")
-    if request.args.get("groupBy"):
-        queryParms = queryParms+"&groupBy="+request.args.get("groupBy")
+    if todo:
+        for i in range(0, len(taskInputs)):
+            if i == len(taskInputs) - 1:
+                next_due = task_utils.get_next_occurrence_from_date_str(todo, taskInputs[i])
+                if next_due:
+                    todo_data: TodoTaskDoneOrSkipModel = {'due_date': next_due, 'todo_action': formData[taskInputs[i]], 'todo_id': int(todo_id)}
+                else:
+                    raise ValueError("Cannot determine the next due date for habit task")
+            else:
+                todo_data = {'due_date': datetime.utcfromtimestamp(task_utils.get_local_datetime_object(taskInputs[i+1]).timestamp()), 'todo_action': formData[taskInputs[i]], 'todo_id': int(todo_id)}
+            __database.process_todo_action(todo_data)
+    queryParms = ""
+    queryString = request.args.get("query")
+    if queryString:
+        queryParms = queryParms+"query="+queryString
+    tillString = request.args.get("till")
+    if tillString:
+        queryParms = queryParms+"&till="+tillString
+    groupByString = request.args.get("groupBy")
+    if groupByString:
+        queryParms = queryParms+"&groupBy="+groupByString
     return redirect(url_for("home")+"?"+queryParms, 302)
 

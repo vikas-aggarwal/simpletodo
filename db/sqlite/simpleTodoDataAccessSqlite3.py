@@ -1,9 +1,10 @@
 from datetime import datetime
 import sqlite3
-from TodoTypes import FilterModel, TodoLogEntry, TodoCreatePayload, Todo, TodoLogDB, TodoLog, TodoUpdatePayload, TodoTaskDoneOrSkipModel
+from TodoTypes import FilterModel, TodoLogEntry, TodoCreatePayload, Todo, TodoLogDB, TodoLog, TodoUpdatePayload, TodoTaskDoneOrSkipModel, Category
 from db.dbManager import DBManager
 from typing import Optional, List, Dict, Any
 from db.sqlite import upgradeSqliteDatabase
+from datetime import datetime
 
 
 class SimpleTodoDataAccessSqlite3(DBManager):
@@ -16,8 +17,8 @@ class SimpleTodoDataAccessSqlite3(DBManager):
              "due_date": "due_date"
              }
 
-    def __init__(self, APP):
-        self.db_path = APP.config['SQLITE3_DB_PATH']
+    def __init__(self, db_path: str) -> None:
+        self.db_path = db_path
         self.detect_types = sqlite3.PARSE_COLNAMES
 
         # Create schema is does not exists
@@ -25,15 +26,12 @@ class SimpleTodoDataAccessSqlite3(DBManager):
         upgradeSqliteDatabase.process(conn, self.getSchemaVersion())
         conn.close()
 
-    def _getConnection(self):
+    def _getConnection(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, detect_types=self.detect_types)
         conn.row_factory = sqlite3.Row
         return conn
 
-    def _getTodoObjectFromRow(self, row):
-
-        if row is None:
-            return None
+    def _getTodoObjectFromRow(self, row: Dict[str, Any]) -> Todo:
 
         todo: Todo = {"todo_id": row['todo_id'],
                 "due_date": row['due_date'],
@@ -48,21 +46,21 @@ class SimpleTodoDataAccessSqlite3(DBManager):
                 }
         return todo
 
-    def _getTodoLogObjectFromRow(self, row):
+    def _getTodoLogObjectFromRow(self, row: Dict[str, Any]) -> TodoLog:
         todo_log: TodoLog = {"todo_id": row['todo_id'], "action": row['action'], "count": row['count']}
         return todo_log
 
-    def get_todo_logs_count(self):
+    def get_todo_logs_count(self) -> List[TodoLog]:
         conn = self._getConnection()
         db = conn.cursor()
         db.execute("select count(*) as count,todo_id,action from todo_logs group by todo_id,action")
-        data = []
+        data: List[TodoLog] = []
         rows = db.fetchall()
         for row in rows:
             data.append(self._getTodoLogObjectFromRow(row))
         return data
 
-    def _getTodoLogEntryFromRow(self,row) -> TodoLogEntry:
+    def _getTodoLogEntryFromRow(self,row: Dict[str, Any]) -> TodoLogEntry:
         todo_log_entry: TodoLogEntry = {
             "task": row['task_name'],
             "due_date": row['due_date'],
@@ -70,7 +68,7 @@ class SimpleTodoDataAccessSqlite3(DBManager):
             "todo_id": row['todo_id']
         }
         return todo_log_entry
-    
+
     def get_todo_logs(self, startTimeStamp: datetime, endTimeStamp: datetime) -> List[TodoLogEntry]:
         conn = self._getConnection()
         db = conn.cursor()
@@ -82,9 +80,9 @@ class SimpleTodoDataAccessSqlite3(DBManager):
             data.append(self._getTodoLogEntryFromRow(row))
         return data
 
-    def __generateConditionsForFilters(self, filters: FilterModel):
-        condition = "1=1"
-        values = []
+    def __generateConditionsForFilters(self, filters: FilterModel) -> tuple[str, tuple[str, ...]]:
+        condition: str = "1=1"
+        values: List[Any] = []
         for filterUnit in filters:
             attribute = filterUnit["attribute"]
             operator = filterUnit["operator"]
@@ -105,7 +103,7 @@ class SimpleTodoDataAccessSqlite3(DBManager):
                         values.append(value[val])
                 condition = condition + ") "
 
-            else:
+            elif isinstance(value, str):
                 condition = condition + " AND COALESCE(" + self.dbMap[attribute] + ",'') " + operator + " ? "
                 if operator == "LIKE":
                     value = "%"+value+"%"
@@ -115,13 +113,13 @@ class SimpleTodoDataAccessSqlite3(DBManager):
                     values.append(int(value))
                 else:
                     values.append(value)
-        return [condition, tuple(values)]
+        return (condition, tuple(values))
 
-    def get_all_todos_before_date(self, filters: Optional[FilterModel], sort_criteria, current_date):
+    def get_all_todos_before_date(self, filters: Optional[FilterModel], sort_criteria: Optional[List[str]], current_date: datetime) -> List[Todo]:
         conn = self._getConnection()
         db = conn.cursor()
         condition = "1=1"
-        values = ()
+        values: tuple[str | datetime, ...] = ()
         if filters:
             conditionAndValues = self.__generateConditionsForFilters(filters)
             condition = conditionAndValues[0]
@@ -146,11 +144,11 @@ class SimpleTodoDataAccessSqlite3(DBManager):
             data.append(todo)
         return data
 
-    def get_all_todos_by_due_date(self, filters: Optional[FilterModel]):
+    def get_all_todos_by_due_date(self, filters: Optional[FilterModel]) -> List[Todo]:
         conn = self._getConnection()
         db = conn.cursor()
         condition = "1=1"
-        values = ()
+        values: tuple[str | datetime, ...] = ()
         if filters:
             conditionAndValues = self.__generateConditionsForFilters(filters)
             condition = conditionAndValues[0]
@@ -164,14 +162,14 @@ class SimpleTodoDataAccessSqlite3(DBManager):
             data.append(todo)
         return data
 
-    def get_todo(self, todo_id: int):
+    def get_todo(self, todo_id: int) -> Optional[Todo]:
         conn = self._getConnection()
         db = conn.cursor()
         db.execute("select "+self.TODO_SELECT_COLUMN_STRING+" from todos where todo_id = ?", (todo_id,))
         row = db.fetchone()
-        return self._getTodoObjectFromRow(row)
+        return row and self._getTodoObjectFromRow(row)
 
-    def create_todo(self, data: TodoCreatePayload, todo_id=None):
+    def create_todo(self, data: TodoCreatePayload, todo_id:Optional[int] = None) -> None:
         dbObject: Dict[str, Any] = {}
         conn = self._getConnection()
         db = conn.cursor()
@@ -201,7 +199,7 @@ class SimpleTodoDataAccessSqlite3(DBManager):
         conn.commit()
         conn.close()
 
-    def delete_todo(self, todo_id):
+    def delete_todo(self, todo_id: int) -> None:
         conn = self._getConnection()
         db = conn.cursor()
         db.execute("delete from todos where todo_id = ?", (todo_id,))
@@ -209,12 +207,23 @@ class SimpleTodoDataAccessSqlite3(DBManager):
         conn.commit()
         conn.close()
 
-    def upsert_todo(self, todo_id, data: TodoUpdatePayload):
+    def upsert_todo(self, todo_id: int, data: TodoUpdatePayload) -> None:
         # Getting current state
-        todo_object: Todo = self.get_todo(todo_id)
+        todo_object: Optional[Todo] = self.get_todo(todo_id)
 
         if todo_object is None:  # insert
-            self.create_todo(data, todo_id)
+            self.create_todo({"todo_id": data["todo_id"],
+                              "due_date": data["due_date"],
+                              "frequency": data["frequency"],
+                              "task": data["task"],
+                              "timeSlot": data["timeSlot"],
+                              "trackHabit": data["trackHabit"],
+                              "category": data["category"],
+                              "remindBeforeDays": data["remindBeforeDays"],
+                              "duration": data["duration"],
+                              "description": data["description"],
+                              "tag": "todoCreatePayload"
+                              }, todo_id)
             return
 
         conn = self._getConnection()
@@ -233,7 +242,7 @@ class SimpleTodoDataAccessSqlite3(DBManager):
         data['category'] = data.get('category') if "category" in data else todo_object['category']
         data['duration'] = data.get('duration') if "duration" in data else todo_object['duration']
         data['description'] = data.get('description') if "description" in data else todo_object['description']
-        
+
         db.execute("update todos set due_date=:due_date," \
                    "frequency=:frequency, remind_before_days=:remindBeforeDays," \
                    "task_name=:task, time_slot=:timeSlot, track_habit=:trackHabit," \
@@ -251,9 +260,9 @@ class SimpleTodoDataAccessSqlite3(DBManager):
 
         conn.close()
 
-    def process_todo_action(self, data: TodoTaskDoneOrSkipModel):
+    def process_todo_action(self, data: TodoTaskDoneOrSkipModel) -> None:
 
-        todo_object: Todo = self.get_todo(data['todo_id'])
+        todo_object: Optional[Todo] = self.get_todo(data['todo_id'])
         conn = self._getConnection()
         db = conn.cursor()
 
@@ -261,7 +270,7 @@ class SimpleTodoDataAccessSqlite3(DBManager):
                    "todo_action=:todo_action where todo_id = :todo_id", data)
         conn.commit()
 
-        if ('trackHabit' in todo_object) and todo_object['trackHabit']:
+        if todo_object and ('trackHabit' in todo_object) and todo_object['trackHabit']:
             todo_log: TodoLogDB = {
                 'action': data['todo_action'],
                 'creation_timestamp': datetime.utcnow(),
@@ -289,7 +298,7 @@ class SimpleTodoDataAccessSqlite3(DBManager):
         return categories
 
 
-    def create_category(self, data):
+    def create_category(self, data: Category) -> None:
         conn = self._getConnection()
         db = conn.cursor()
         db.execute("select internal_name from categories where internal_name = :internal_name", data)

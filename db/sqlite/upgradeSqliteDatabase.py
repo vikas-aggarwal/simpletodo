@@ -1,15 +1,16 @@
 import sqlite3
 
-def __is_new_database(conn):
+def __is_new_database(conn: sqlite3.Connection) -> bool:
     db = conn.cursor()
     db.execute("select name from sqlite_master where type='table'")
     rows = db.fetchall()
     db.close()
     if len(rows) == 0:
         return True
+    return False
 
 
-def __create_categories_seed_data_if_does_not_exists(conn):
+def __create_categories_seed_data_if_does_not_exists(conn: sqlite3.Connection) -> None:
     db = conn.cursor()
     db.execute("select internal_name from categories")
     rows = db.fetchall()
@@ -23,7 +24,7 @@ def __create_categories_seed_data_if_does_not_exists(conn):
     db.close()
     conn.commit()
     
-def __create_version_table_if_does_not_exists(conn):
+def __create_version_table_if_does_not_exists(conn: sqlite3.Connection) -> None:
     conn.execute('''
     CREATE TABLE if not exists todo_schema_version (
     version integer
@@ -31,7 +32,7 @@ def __create_version_table_if_does_not_exists(conn):
     ''')
 
 
-def __create_tables(conn):
+def __create_tables(conn: sqlite3.Connection) -> None:
     conn.execute('''
     CREATE TABLE if not exists todos(
     todo_id integer,
@@ -65,19 +66,19 @@ def __create_tables(conn):
     )
     ''')
 
-def __get_current_schema_version(conn):
+def __get_current_schema_version(conn: sqlite3.Connection) -> int:
     __create_version_table_if_does_not_exists(conn)
     db = conn.cursor()
     db.execute("select version from todo_schema_version")
     row = db.fetchone()
     if row:
-        version = row['version']
+        version = int(row['version'])
     else:
         version = 0
     db.close()
     return version
 
-def __set_version_on_database(conn, schema_version):
+def __set_version_on_database(conn: sqlite3.Connection, schema_version: int) -> None:
     db = conn.cursor()
     db.execute("select version from todo_schema_version")
     if db.fetchone():
@@ -96,11 +97,11 @@ def __get_columns_for_table_csv(conn, table):
     db.close()
     return ",".join(columns)
 
-def __alter_todos_table(conn: sqlite3.Connection):
+def __alter_todos_table(conn: sqlite3.Connection) -> None:
     conn.execute('''alter table todos add column duration integer''')
     conn.execute('''alter table todos add column description text''')
 
-def process(conn: sqlite3.Connection, schema_version):
+def process(conn: sqlite3.Connection, schema_version: int) -> None:
     if __is_new_database(conn):
         print("New Database detected")
         __create_tables(conn)
