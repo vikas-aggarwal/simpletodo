@@ -235,42 +235,45 @@ def __create_category():
 
 
 def __generate_todo_plan_task_list(startDate: date, endDate: date) -> dict[date, dict[str, List[Todo]]]:
-
+    global __database
     tasks: dict[date, dict[str, List[Todo]]] = {}
     currentDate = startDate.replace() # cloning
     while currentDate <= endDate:
         tasks[currentDate] = {}
         for slot in commons.slots:
-            tasks[currentDate][slot]=[]
+            tasks[currentDate][slot] = []
+        for category in __database.get_categories():
+            tasks[currentDate][category or "None"] = []
         currentDate = currentDate + timedelta(days=1)
-
+    
     data = __database.get_all_todos_by_due_date(None)
     for todo in data:
-        
         if todo["due_date"]:
             todo_due_date_local = todo["due_date"].replace(tzinfo=ZoneInfo("UTC")).astimezone(task_utils.__get_ui_time_zone())
         else:
             todo_due_date_local = datetime.now(ZoneInfo("UTC")).astimezone(task_utils.__get_ui_time_zone())
-        
+
         todo_due = todo_due_date_local.date()
 
         if todo_due >= startDate and todo_due <= endDate:
             tasks[todo_due][str(todo["timeSlot"])].append(todo)
+            tasks[todo_due][todo["category"] or "None"].append(todo)
         if todo["frequency"]:
             frequency_model = recur.parse_frequency(todo["frequency"])
-            if frequency_model:           
+            if frequency_model:
                 next_due_date = recur.get_next_occurrence(frequency_model, todo_due_date_local)
-                
+
                 while next_due_date and next_due_date.date() <= endDate:
                     if next_due_date.date() >= startDate:
                         tasks[next_due_date.date()][str(todo["timeSlot"])].append(todo)
-                        todo_due_date_local = next_due_date
-                        next_due_date = recur.get_next_occurrence(frequency_model, todo_due_date_local)
+                        tasks[next_due_date.date()][todo["category"] or "None"].append(todo)
+                    todo_due_date_local = next_due_date
+                    next_due_date = recur.get_next_occurrence(frequency_model, todo_due_date_local)
     return tasks
 
 
 def __generate_todo_plan() -> str:
-
+    global __database
     startDateFromRequest = request.args.get("startDate")
     endDateFromRequest = request.args.get("endDate")
 
@@ -284,7 +287,7 @@ def __generate_todo_plan() -> str:
         currentDate = currentDate + timedelta(days=1)
 
     tasks = __generate_todo_plan_task_list(startDate, endDate)
-    return render_template("plan.html", data={"tasks": tasks, "slots": commons.slots, "dayOfWeekMapping":dayOfWeekMapping})
+    return render_template("plan.html", data={"tasks": tasks, "slots": commons.slots, "dayOfWeekMapping":dayOfWeekMapping, "categories": __database.get_categories(), "mode": request.args.get("mode")})
 
 
 def __generate_thermal_print_image() -> Response:
